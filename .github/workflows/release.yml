@@ -21,6 +21,9 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.24"
+          # No dependencies means no go.sum; without this the cache step warns
+          # on every run.
+          cache: false
 
       - name: Test
         run: go test -count=1 ./...
