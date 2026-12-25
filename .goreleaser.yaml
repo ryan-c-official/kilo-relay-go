@@ -1,0 +1,10 @@
+[build]
+  # CGO off so every asset is a static binary that runs on Alpine, scratch and
+  # a stock Debian VPS alike.
+  CGO_ENABLED = 0
+  GOFLAGS = -trimpath
+
+[release]
+  # Releases are cut by CI on a tag, never from a workstation: a local
+  # `goreleaser release` would overwrite the workflow's assets unverified.
+  disable = true
