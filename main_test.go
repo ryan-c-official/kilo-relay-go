@@ -23,7 +23,10 @@ type fakeUpstream struct {
 	lastPath string
 	lastBody string
 	stream   bool
-	srv      *httptest.Server
+	// rejectCalls > 0 makes the configured rejection lapse after that many calls,
+	// which is how a transient upstream failure is simulated.
+	rejectCalls int
+	srv         *httptest.Server
 }
 
 func newFakeUpstream() *fakeUpstream {
@@ -45,6 +48,11 @@ func newFakeUpstream() *fakeUpstream {
 		f.calls[token]++
 		f.lastPath = r.URL.Path
 		f.lastBody = string(body)
+		// rejectCalls means "reject this many calls, then behave": a transient
+		// failure, not a permanent one.
+		if f.rejectCalls > 0 && f.calls[token] > f.rejectCalls {
+			f.reject = map[string]int{}
+		}
 		status := f.reject[token]
 		retry := f.headers[token]
 		f.mu.Unlock()
@@ -617,5 +625,73 @@ func TestCallerKiloTokenForwarded(t *testing.T) {
 	}
 	if n := up.tokenCalls(caller); n == 0 {
 		t.Fatal("the caller's own Kilo token was not forwarded upstream")
+	}
+}
+
+// A transient 401 must not permanently bench a healthy credential: Kilo returns
+// it intermittently, and `dead` is terminal. The assertion is on pool state, not
+// on the HTTP status — after a bench the ladder falls to the anonymous tier and
+// still answers 200, which would mask the bug.
+func TestTransient401RetriedBeforeBenching(t *testing.T) {
+	up := newFakeUpstream()
+	defer up.srv.Close()
+
+	cfg := testConfig(t, up)
+	cfg.UpstreamKeys = []string{"sk-flaky"}
+	ts, _, p, _ := buildServer(t, cfg)
+
+	// First call 401, later calls fine — the observed upstream behaviour.
+	up.mu.Lock()
+	up.reject["sk-flaky"] = 401
+	up.rejectCalls = 1
+	up.mu.Unlock()
+
+	body := `{"model":"kilo-auto/free","messages":[{"role":"user","content":"hi"}]}`
+	res, err := http.Post(ts.URL+"/v1/chat/completions", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		t.Fatalf("expected 200, got %d", res.StatusCode)
+	}
+	if n := up.tokenCalls("sk-flaky"); n < 2 {
+		t.Fatalf("the credential was not retried after a 401: %d attempt(s)", n)
+	}
+	for _, row := range p.state() {
+		if row.ID == keyID("sk-flaky") && row.Region == regionNA && row.State == stateDead {
+			t.Fatal("a transient 401 benched the credential dead")
+		}
+	}
+}
+
+// A genuinely revoked token must still end up dead after the one retry.
+func TestPersistent401StillDead(t *testing.T) {
+	up := newFakeUpstream()
+	defer up.srv.Close()
+
+	cfg := testConfig(t, up)
+	cfg.UpstreamKeys = []string{"sk-revoked"}
+	ts, _, p, _ := buildServer(t, cfg)
+
+	up.mu.Lock()
+	up.reject["sk-revoked"] = 401
+	up.mu.Unlock()
+
+	body := `{"model":"kilo-auto/free","messages":[{"role":"user","content":"hi"}]}`
+	res, err := http.Post(ts.URL+"/v1/chat/completions", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+
+	dead := false
+	for _, row := range p.state() {
+		if row.ID == keyID("sk-revoked") && row.Region == regionNA && row.State == stateDead {
+			dead = true
+		}
+	}
+	if !dead {
+		t.Fatalf("a persistent 401 must bench the credential dead: %+v", p.state())
 	}
 }

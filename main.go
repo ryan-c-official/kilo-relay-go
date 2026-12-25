@@ -2132,6 +2132,9 @@ func (r *relay) ladder(ctx context.Context, req *http.Request, path string, body
 	}
 	attempts := 0
 	tried := map[string]bool{}
+	// Credentials that already used their one 401 retry, so a revoked token
+	// cannot loop on it.
+	authRetried := map[string]bool{}
 	var last *attemptResult
 
 	// A caller-supplied Kilo credential is theirs: its error is their answer, and
@@ -2224,6 +2227,24 @@ func (r *relay) ladder(ctx context.Context, req *http.Request, path string, body
 					// A success is a recovery, and it is the answer.
 					r.pool.observe(res.status, c.key, res.headers, "", reg)
 					return res
+				}
+				if res.status == http.StatusUnauthorized && !authRetried[c.key] && attempts < ceiling {
+					// Kilo answers 401 intermittently for a valid token, and `dead`
+					// is terminal, so one clean retry runs before the credential is
+					// written off. A genuinely revoked token fails both times and is
+					// benched exactly as before.
+					authRetried[c.key] = true
+					attempts++
+					if retry := makeAttempt(c.key, mode, reg, lane); retry.err == nil && retry.status < 400 {
+						r.pool.observe(retry.status, c.key, retry.headers, "", reg)
+						return retry
+					} else if retry.err == nil {
+						r.pool.observe(retry.status, c.key, retry.headers, string(retry.body), reg)
+						last = retry
+						continue
+					}
+					// The retry itself failed at the transport level: fall through to
+					// the normal handling of the original 401.
 				}
 				r.pool.observe(res.status, c.key, res.headers, string(res.body), reg)
 				last = res
