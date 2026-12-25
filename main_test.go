@@ -545,3 +545,77 @@ func TestModelByDisplayName(t *testing.T) {
 		t.Fatalf("expected 200 for a display-name lookup, got %d", res.StatusCode)
 	}
 }
+
+func TestLooksLikeKiloKey(t *testing.T) {
+	cases := map[string]bool{
+		"kilo_pat_HFSItRi7SRSBiRtezeTK9JhmQD2eFrGS3KmD4sot9v8yyjKeA":        true,
+		"Bearer kilo_pat_HFSItRi7SRSBiRtezeTK9JhmQD2eFrGS3KmD4sot9v8yyjKeA": true,
+		"  kilo_pat_HFSItRi7SRSBiRtezeTK9JhmQD2eFrGS3KmD4sot9v8yyjKeA  ":    true,
+		"sk-live-abcdefgh1234": true,
+		"pk-live-abcdefgh1234": true,
+		// Too short to be a Kilo token.
+		"kilo_pat_short": false,
+		// A gateway client key must never be treated as an upstream credential.
+		"sk-relay-test":       true, // legacy sk- prefix still routes as a Kilo key
+		"kg_abcdefghijklmnop": false,
+		"":                    false,
+		"Bearer":              false,
+	}
+	for in, want := range cases {
+		if got := looksLikeKiloKey(in); got != want {
+			t.Fatalf("looksLikeKiloKey(%q) = %v, want %v", in, got, want)
+		}
+	}
+}
+
+func TestClientKeyNeverForwardedUpstream(t *testing.T) {
+	up := newFakeUpstream()
+	defer up.srv.Close()
+	cfg := testConfig(t, up)
+	// A client key deliberately shaped like a legacy Kilo key.
+	cfg.ClientAPIKeys = []string{"sk-client-shaped-0001"}
+	cfg.RequireClientKey = true
+	ts, _, _, _ := buildServer(t, cfg)
+
+	req, _ := http.NewRequest("POST", ts.URL+"/v1/chat/completions",
+		strings.NewReader(`{"model":"kilo-auto/free","messages":[{"role":"user","content":"hi"}]}`))
+	req.Header.Set("authorization", "Bearer sk-client-shaped-0001")
+	req.Header.Set("content-type", "application/json")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		t.Fatalf("expected 200, got %d", res.StatusCode)
+	}
+	if n := up.tokenCalls("sk-client-shaped-0001"); n != 0 {
+		t.Fatalf("the gateway's own client key was forwarded upstream %d time(s)", n)
+	}
+}
+
+func TestCallerKiloTokenForwarded(t *testing.T) {
+	up := newFakeUpstream()
+	defer up.srv.Close()
+	cfg := testConfig(t, up)
+	cfg.RequireClientKey = true
+	cfg.ClientAPIKeys = []string{"sk-relay-cfg"}
+	ts, _, _, _ := buildServer(t, cfg)
+
+	const caller = "kilo_pat_HFSItRi7SRSBiRtezeTK9JhmQD2eFrGS3KmD4sot9v8yyjKeA"
+	req, _ := http.NewRequest("POST", ts.URL+"/v1/chat/completions",
+		strings.NewReader(`{"model":"kilo-auto/free","messages":[{"role":"user","content":"hi"}]}`))
+	req.Header.Set("authorization", "Bearer "+caller)
+	req.Header.Set("content-type", "application/json")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		t.Fatalf("a kilo_pat_ caller key must authenticate, got %d", res.StatusCode)
+	}
+	if n := up.tokenCalls(caller); n == 0 {
+		t.Fatal("the caller's own Kilo token was not forwarded upstream")
+	}
+}

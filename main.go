@@ -2496,11 +2496,17 @@ func flush(w http.ResponseWriter) {
 	}
 }
 
+// kiloKeyRe matches a Kilo personal access token: `kilo_pat_` followed by 32+
+// base64url characters. The legacy `sk-`/`pk-` prefixes are accepted too, because
+// older credentials and mirrors still use them.
+var kiloKeyRe = regexp.MustCompile(`^(kilo_pat_[A-Za-z0-9_-]{32,}|(sk|pk)-[A-Za-z0-9_-]{8,})$`)
+
 func looksLikeKiloKey(v string) bool {
 	v = strings.TrimSpace(v)
-	v = strings.TrimPrefix(strings.ToLower(v), "bearer ")
-	low := strings.ToLower(v)
-	return strings.HasPrefix(low, "sk-") || strings.HasPrefix(low, "pk-")
+	if len(v) > 7 && strings.EqualFold(v[:7], "bearer ") {
+		v = strings.TrimSpace(v[7:])
+	}
+	return kiloKeyRe.MatchString(v)
 }
 
 func presentedToken(req *http.Request) string {
@@ -2619,9 +2625,12 @@ func (s *server) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			writeError(w, status, code, msg)
 			return
 		}
+		// A configured client key is this gateway's credential, not the caller's
+		// Kilo key: it is metered to the pool and never forwarded upstream, even
+		// when its prefix looks like a Kilo token.
 		token := presentedToken(req)
 		callerKey := ""
-		if looksLikeKiloKey(token) {
+		if looksLikeKiloKey(token) && !isClientKey(token, s.cfg.ClientAPIKeys) {
 			callerKey = token
 		}
 		// The relay keeps the full path so the clamp and route tables match it and
