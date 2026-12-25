@@ -1,0 +1,26 @@
+{
+  "listen": ":8080",
+  "upstream": "https://api.kilo.ai/api/gateway",
+
+  "upstream_keys": [],
+  "upstream_key_file": "~/.kilo-relay/keys.json",
+
+  "client_api_keys": [],
+  "require_client_key": false,
+  "admin_token": "",
+
+  "egress_proxies": [],
+  "egress_proxies_file": "",
+  "anon_egress": "auto",
+  "key_egress": "direct",
+  "sticky_pool_size": 5,
+  "egress_max_attempts": 0,
+
+  "upstream_timeout_sec": 900,
+  "max_body_bytes": 33554432,
+  "catalog_ttl_sec": 300,
+  "fetch_models_dev": true,
+
+  "access_log": false,
+  "cors_origin": "*"
+}

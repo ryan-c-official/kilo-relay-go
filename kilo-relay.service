@@ -1,0 +1,37 @@
+[Unit]
+Description=kilo-relay-go — Kilo free-tier rotator (OpenAI-compatible)
+Documentation=https://github.com/ryan-c-official/kilo-relay-go
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=kilo-relay
+Group=kilo-relay
+WorkingDirectory=/etc/kilo-relay
+ExecStart=/usr/local/bin/kilo-relay-go --config /etc/kilo-relay/config.json
+Restart=always
+RestartSec=3
+
+# A 1 GB box shares its RAM with everything else; this relay idles near 12 MB.
+MemoryMax=96M
+MemoryHigh=64M
+CPUQuota=50%
+
+# Hardening: the binary needs no privileges beyond its own config and key file.
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/etc/kilo-relay
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
