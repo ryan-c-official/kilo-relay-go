@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -458,6 +459,23 @@ func TestPoolPersistence(t *testing.T) {
 				t.Fatalf("sk-b lost its dead verdict across restart: %s", row.State)
 			}
 		}
+	}
+}
+
+// A corrupt state file must not take the pool down: one ERROR is logged and the
+// boot continues with every credential serving.
+func TestCorruptStateFileIgnored(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/keys.json"
+	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := newPool([]string{"sk-a"}, path)
+	if p.len() != 1 {
+		t.Fatalf("corrupt state file broke the pool: %d credential(s)", p.len())
+	}
+	if got := p.state()[0].State; got != stateServing {
+		t.Fatalf("expected serving after a corrupt state file, got %s", got)
 	}
 }
 

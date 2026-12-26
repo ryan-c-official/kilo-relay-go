@@ -1246,10 +1246,17 @@ func (p *pool) restore() {
 	}
 	raw, err := os.ReadFile(p.path)
 	if err != nil {
+		if !os.IsNotExist(err) {
+			log.Printf("ERROR could not read key state %s: %v", p.path, err)
+		}
 		return
 	}
 	var kf keyFile
-	if err := json.Unmarshal(raw, &kf); err != nil || kf.States == nil {
+	if err := json.Unmarshal(raw, &kf); err != nil {
+		log.Printf("ERROR ignoring corrupt key state %s: %v", p.path, err)
+		return
+	}
+	if kf.States == nil {
 		return
 	}
 	now := time.Now()
